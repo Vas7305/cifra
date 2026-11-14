@@ -3,7 +3,10 @@ import type { LedgerEntry } from "@/lib/ledger";
 
 export const DATA_START = "2025-01-01";
 export const DATA_END = "2026-10-20";
-export const LEDGER_END = "2026-12-31";
+// Local calendar day, not UTC, so late-evening entries don't land on tomorrow.
+export const today = () => format(new Date(), "yyyy-MM-dd");
+// End of the current year so today is always a valid ledger date.
+export const LEDGER_END = `${today().slice(0, 4)}-12-31`;
 
 const PLANS = [
   { id: "esencial", name: "Esencial", price: 19, churn: 0.00105, win: 0.52, active: 180 },
@@ -240,18 +243,19 @@ export function rangeLabel(from: string, to: string) {
 }
 
 export function presetRange(id: Exclude<PresetId, "custom">) {
-  if (id === "ytd") return { from: "2026-01-01", to: DATA_END };
+  const end = today();
+  if (id === "ytd") return { from: `${end.slice(0, 4)}-01-01`, to: end };
   const days = id === "7" ? 7 : id === "30" ? 30 : 90;
   return {
-    from: format(addDays(parseISO(DATA_END), -(days - 1)), "yyyy-MM-dd"),
-    to: DATA_END,
+    from: format(addDays(parseISO(end), -(days - 1)), "yyyy-MM-dd"),
+    to: end,
   };
 }
 
 export function clampRange(from: string, to: string) {
   const valid = /^\d{4}-\d{2}-\d{2}$/;
   let a = valid.test(from) ? from : presetRange("30").from;
-  let b = valid.test(to) ? to : DATA_END;
+  let b = valid.test(to) ? to : today();
   if (a > b) [a, b] = [b, a];
   if (a < DATA_START) a = DATA_START;
   if (b > LEDGER_END) b = LEDGER_END;

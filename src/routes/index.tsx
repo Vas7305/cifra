@@ -32,6 +32,7 @@ import {
   presetRange,
   rangeLabel,
   shortDate,
+  today,
   type PresetId,
 } from "@/lib/revenue-data";
 import { cn } from "@/lib/cn";
@@ -253,7 +254,7 @@ function Home() {
           entries={entries}
           from={range.from}
           to={range.to}
-          defaultDate={range.to}
+          defaultDate={today()}
           onAdd={addEntry}
           onUpdate={updateEntry}
           onRemove={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))}

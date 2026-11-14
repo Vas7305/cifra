@@ -56,6 +56,7 @@ export function LedgerPanel({
     setEditingId(null);
     setConcept("");
     setAmount("");
+    setDate(defaultDate);
     setError("");
   }
 
