@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Logo } from "@/components/brand/logo";
+import { BackupFolder } from "@/components/dashboard/backup-folder";
 import { BreakdownTable } from "@/components/dashboard/breakdown-table";
 import { CategoryTable } from "@/components/dashboard/category-table";
 import { CleanMetrics } from "@/components/dashboard/clean-metrics";
 import { KpiCards } from "@/components/dashboard/kpi-cards";
 import { LedgerKpis } from "@/components/dashboard/ledger-kpis";
 import { LedgerPanel } from "@/components/dashboard/ledger-panel";
+import { RestoreBackup } from "@/components/dashboard/restore-backup";
 import { ThemeToggle } from "@/components/dashboard/theme-toggle";
 import { TrendCharts } from "@/components/dashboard/trend-charts";
+import { scheduleBackup, type Backup } from "@/lib/backup";
 import {
   loadLedger,
   loadPrefs,
@@ -67,11 +70,15 @@ function Home() {
   }, []);
 
   useEffect(() => {
-    if (ledgerReady) saveLedger(mode, entries);
+    if (!ledgerReady) return;
+    saveLedger(mode, entries);
+    scheduleBackup();
   }, [mode, entries, ledgerReady]);
 
   useEffect(() => {
-    if (ledgerReady) savePrefs({ mode, sampleHidden });
+    if (!ledgerReady) return;
+    savePrefs({ mode, sampleHidden });
+    scheduleBackup();
   }, [mode, sampleHidden, ledgerReady]);
 
   // Mode and entries change in the same render, so the save effect never
@@ -86,6 +93,16 @@ function Home() {
     setEntries([]);
     if (mode === "negocio") setSampleHidden(true);
     applyPreset("30");
+  }
+
+  // The save effects only write the active system, so both ledgers are stored
+  // here; mode and entries then switch together like in switchMode.
+  function restoreBackup(backup: Backup) {
+    saveLedger("personal", backup.ledgers.personal);
+    saveLedger("negocio", backup.ledgers.negocio);
+    setMode(backup.prefs.mode);
+    setSampleHidden(backup.prefs.sampleHidden);
+    setEntries(backup.ledgers[backup.prefs.mode]);
   }
 
   function placeEntry(entry: LedgerEntry) {
@@ -284,7 +301,11 @@ function Home() {
               className="hidden h-12 w-auto dark:block"
             />
           </a>
-          <CleanMetrics mode={mode} count={entries.length} sample={sample} onConfirm={cleanMetrics} />
+          <div className="flex flex-wrap gap-2">
+            <BackupFolder />
+            <RestoreBackup onRestore={restoreBackup} />
+            <CleanMetrics mode={mode} count={entries.length} sample={sample} onConfirm={cleanMetrics} />
+          </div>
         </footer>
       </div>
     </main>

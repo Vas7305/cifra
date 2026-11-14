@@ -71,15 +71,18 @@ function isEntry(value: unknown): value is LedgerEntry {
   );
 }
 
+/** Keeps only well-formed movements; anything else becomes an empty list. */
+export function parseEntries(value: unknown): LedgerEntry[] {
+  return Array.isArray(value) ? value.filter(isEntry) : [];
+}
+
 export function loadLedger(mode: FinanceMode): LedgerEntry[] {
   if (typeof localStorage === "undefined") return [];
   try {
     let raw = localStorage.getItem(storageKey(mode));
     if (raw == null && mode === "negocio") raw = localStorage.getItem(LEGACY_KEY);
     if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isEntry);
+    return parseEntries(JSON.parse(raw));
   } catch {
     return [];
   }
@@ -101,16 +104,20 @@ export type Prefs = {
 
 const DEFAULT_PREFS: Prefs = { mode: "negocio", sampleHidden: false };
 
+export function parsePrefs(value: unknown): Prefs {
+  const parsed = (value && typeof value === "object" ? value : {}) as Partial<Prefs>;
+  return {
+    mode: parsed.mode === "personal" ? "personal" : "negocio",
+    sampleHidden: parsed.sampleHidden === true,
+  };
+}
+
 export function loadPrefs(): Prefs {
   if (typeof localStorage === "undefined") return DEFAULT_PREFS;
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return DEFAULT_PREFS;
-    const parsed = JSON.parse(raw) as Partial<Prefs>;
-    return {
-      mode: parsed.mode === "personal" ? "personal" : "negocio",
-      sampleHidden: parsed.sampleHidden === true,
-    };
+    return parsePrefs(JSON.parse(raw));
   } catch {
     return DEFAULT_PREFS;
   }
