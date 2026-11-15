@@ -1,13 +1,36 @@
 import { useRef, useState, type FormEvent } from "react";
+import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { Pencil, Trash2 } from "lucide-react";
+import { defaultFixed, isOverdue } from "@/lib/finance";
 import { categoriesFor, type FinanceMode, type LedgerEntry, type LedgerKind } from "@/lib/ledger";
-import { DATA_START, formatMoney, LEDGER_END, shortDate } from "@/lib/revenue-data";
+import { DATA_START, formatMoney, formatPct, LEDGER_END, shortDate } from "@/lib/revenue-data";
 import { cn } from "@/lib/cn";
 
-const PLACEHOLDERS: Record<FinanceMode, Record<LedgerKind, string>> = {
-  negocio: { ingreso: "Cobro de proyecto", gasto: "Anuncios" },
+const PLACEHOLDERS: Record<FinanceMode, Partial<Record<LedgerKind, string>>> = {
+  negocio: {
+    ingreso: "Cobro de proyecto",
+    gasto: "Anuncios",
+    inversion: "Horno industrial, nueva sucursal…",
+  },
   personal: { ingreso: "Nómina de octubre", gasto: "Supermercado" },
 };
+
+const KINDS: Record<FinanceMode, readonly (readonly [LedgerKind, string])[]> = {
+  personal: [
+    ["ingreso", "Ingreso"],
+    ["gasto", "Gasto"],
+  ],
+  negocio: [
+    ["ingreso", "Ingreso"],
+    ["gasto", "Gasto"],
+    ["inversion", "Inversión"],
+  ],
+};
+
+const KIND_LABEL: Record<LedgerKind, string> = { ingreso: "Ingreso", gasto: "Gasto", inversion: "Inversión" };
+
+const FIELD = "flex min-h-11 flex-col justify-center rounded-xl bg-ink-soft px-3 py-1.5";
+const INPUT = "h-8 bg-transparent text-sm text-ink outline-none placeholder:text-faint";
 
 export function LedgerPanel({
   mode,
@@ -37,7 +60,14 @@ export function LedgerPanel({
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(defaultDate);
   const [category, setCategory] = useState<string>(categoriesFor(mode, "ingreso")[0] ?? "");
+  const [fromEmergency, setFromEmergency] = useState(false);
+  const [profit, setProfit] = useState("");
+  const [pending, setPending] = useState(false);
+  const [party, setParty] = useState("");
+  const [due, setDue] = useState("");
+  const [fixed, setFixed] = useState(false);
   const [error, setError] = useState("");
+  const negocio = mode === "negocio";
 
   const baseCategories = categoriesFor(mode, kind);
   const categories = baseCategories.includes(category) ? baseCategories : [category, ...baseCategories];
@@ -47,9 +77,16 @@ export function LedgerPanel({
 
   function chooseKind(next: LedgerKind) {
     const nextCategories = categoriesFor(mode, next);
+    const nextCategory = nextCategories.includes(category) ? category : (nextCategories[0] ?? "");
     setKind(next);
-    setCategory((current) => (nextCategories.includes(current) ? current : (nextCategories[0] ?? "")));
+    setCategory(nextCategory);
+    setFixed(defaultFixed(nextCategory));
     setError("");
+  }
+
+  function chooseCategory(next: string) {
+    setCategory(next);
+    setFixed(defaultFixed(next));
   }
 
   function resetForm() {
@@ -57,6 +94,12 @@ export function LedgerPanel({
     setConcept("");
     setAmount("");
     setDate(defaultDate);
+    setFromEmergency(false);
+    setProfit("");
+    setPending(false);
+    setParty("");
+    setDue("");
+    setFixed(defaultFixed(category));
     setError("");
   }
 
@@ -67,6 +110,12 @@ export function LedgerPanel({
     setAmount(String(entry.amount));
     setDate(entry.date);
     setCategory(entry.category);
+    setFromEmergency(entry.fund === "emergencia");
+    setProfit(entry.profit == null ? "" : String(entry.profit));
+    setPending(entry.status === "pendiente");
+    setParty(entry.party ?? "");
+    setDue(entry.due ?? "");
+    setFixed(entry.fixed ?? defaultFixed(entry.category));
     setError("");
     conceptRef.current?.focus();
   }
@@ -87,7 +136,18 @@ export function LedgerPanel({
       setError("Elige una fecha dentro del historial.");
       return;
     }
-    const next = {
+    const gain = profit.trim() === "" ? undefined : Math.round(Number(profit));
+    if (kind === "inversion" && gain !== undefined && !Number.isFinite(gain)) {
+      setError("La ganancia tiene que ser un número (negativo si hubo pérdida).");
+      return;
+    }
+    // Investments are recorded once made; only income and expenses can be pending.
+    const isPending = negocio && pending && kind !== "inversion";
+    if (isPending && due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) {
+      setError("Elige una fecha de vencimiento válida.");
+      return;
+    }
+    const next: LedgerEntry = {
       id: editingId ?? crypto.randomUUID(),
       kind,
       date,
@@ -95,6 +155,12 @@ export function LedgerPanel({
       concept: label.slice(0, 80),
       category,
     };
+    if (!negocio && kind === "gasto" && fromEmergency) next.fund = "emergencia";
+    if (kind === "inversion" && gain !== undefined) next.profit = gain;
+    if (isPending) next.status = "pendiente";
+    if (isPending && due) next.due = due;
+    if (negocio && party.trim()) next.party = party.trim().slice(0, 80);
+    if (negocio && kind === "gasto") next.fixed = fixed;
     if (editingId) onUpdate(next);
     else onAdd(next);
     resetForm();
@@ -105,7 +171,11 @@ export function LedgerPanel({
       <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-sm font-medium text-ink">
-            {editingId ? "Editar movimiento" : "Añadir ingreso o gasto"}
+            {editingId
+              ? "Editar movimiento"
+              : negocio
+                ? "Añadir ingreso, gasto o inversión"
+                : "Añadir ingreso o gasto"}
           </h2>
           <p className="text-xs text-muted">
             {editingId
@@ -114,12 +184,7 @@ export function LedgerPanel({
           </p>
         </div>
         <div className="flex gap-1 rounded-xl bg-ink-soft p-1" role="group" aria-label="Tipo de movimiento">
-          {(
-            [
-              ["ingreso", "Ingreso"],
-              ["gasto", "Gasto"],
-            ] as const
-          ).map(([id, label]) => (
+          {KINDS[mode].map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -138,7 +203,9 @@ export function LedgerPanel({
 
       <form onSubmit={submit} className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
         <label className="flex min-h-11 flex-col justify-center rounded-xl bg-ink-soft px-3 py-1.5 lg:col-span-2">
-          <span className="text-xs text-muted">Concepto</span>
+          <span className="text-xs text-muted">
+            {kind === "inversion" ? "Dónde invertiste" : "Concepto"}
+          </span>
           <input
             ref={conceptRef}
             value={concept}
@@ -173,10 +240,10 @@ export function LedgerPanel({
           />
         </label>
         <label className="flex min-h-11 flex-col justify-center rounded-xl bg-ink-soft px-3 py-1.5">
-          <span className="text-xs text-muted">Categoría</span>
+          <span className="text-xs text-muted">{kind === "inversion" ? "Tipo" : "Categoría"}</span>
           <select
             value={category}
-            onChange={(event) => setCategory(event.target.value)}
+            onChange={(event) => chooseCategory(event.target.value)}
             className="h-8 bg-transparent text-sm text-ink outline-none"
           >
             {categories.map((item) => (
@@ -186,6 +253,81 @@ export function LedgerPanel({
             ))}
           </select>
         </label>
+        {!negocio && kind === "gasto" ? (
+          <label className={FIELD}>
+            <span className="text-xs text-muted">Pagado desde</span>
+            <select
+              value={fromEmergency ? "emergencia" : "gastos"}
+              onChange={(event) => setFromEmergency(event.target.value === "emergencia")}
+              className={INPUT}
+            >
+              <option value="gastos">Gastos personales</option>
+              <option value="emergencia">Fondo de emergencia</option>
+            </select>
+          </label>
+        ) : null}
+        {kind === "inversion" ? (
+          <label className={FIELD}>
+            <span className="text-xs text-muted">Ganancia (opcional)</span>
+            <input
+              value={profit}
+              onChange={(event) => setProfit(event.target.value)}
+              type="number"
+              step={1}
+              placeholder="Negativo si perdiste"
+              className={INPUT}
+            />
+          </label>
+        ) : null}
+        {negocio ? (
+          <>
+            {kind !== "inversion" ? (
+            <label className={FIELD}>
+              <span className="text-xs text-muted">Estado</span>
+              <select
+                value={pending ? "pendiente" : "pagado"}
+                onChange={(event) => setPending(event.target.value === "pendiente")}
+                className={INPUT}
+              >
+                <option value="pagado">{kind === "ingreso" ? "Cobrado" : "Pagado"}</option>
+                <option value="pendiente">{kind === "ingreso" ? "Por cobrar" : "Por pagar"}</option>
+              </select>
+            </label>
+            ) : null}
+            <label className={FIELD}>
+              <span className="text-xs text-muted">{kind === "ingreso" ? "Cliente" : "Proveedor"}</span>
+              <input
+                value={party}
+                onChange={(event) => setParty(event.target.value)}
+                maxLength={80}
+                placeholder="Opcional"
+                className={INPUT}
+              />
+            </label>
+            {pending && kind !== "inversion" ? (
+              <label className={FIELD}>
+                <span className="text-xs text-muted">Vence</span>
+                <input
+                  type="date"
+                  value={due}
+                  onChange={(event) => setDue(event.target.value)}
+                  className="h-8 bg-transparent text-sm text-ink outline-none"
+                />
+              </label>
+            ) : null}
+            {kind === "gasto" ? (
+              <label className="flex min-h-11 items-center gap-2 rounded-xl bg-ink-soft px-3 text-sm text-ink">
+                <input
+                  type="checkbox"
+                  checked={fixed}
+                  onChange={(event) => setFixed(event.target.checked)}
+                  className="size-4 accent-pine"
+                />
+                Costo fijo
+              </label>
+            ) : null}
+          </>
+        ) : null}
         <div className="flex gap-2 sm:col-span-2 lg:col-span-1 lg:flex-col">
           {editingId ? (
             <button
@@ -200,10 +342,10 @@ export function LedgerPanel({
             type="submit"
             className={cn(
               "min-h-11 flex-1 rounded-xl px-4 text-sm font-medium text-paper transition-opacity duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine",
-              kind === "ingreso" ? "bg-pine" : "bg-rust",
+              kind === "gasto" ? "bg-rust" : "bg-pine",
             )}
           >
-            {editingId ? "Guardar" : kind === "ingreso" ? "Añadir ingreso" : "Añadir gasto"}
+            {editingId ? "Guardar" : `Añadir ${KIND_LABEL[kind].toLowerCase()}`}
           </button>
         </div>
       </form>
@@ -230,17 +372,35 @@ export function LedgerPanel({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-ink">{entry.concept}</p>
                 <p className="text-xs text-muted">
-                  {shortDate(entry.date, true)} · {entry.category} ·{" "}
-                  {entry.kind === "ingreso" ? "Ingreso" : "Gasto"}
+                  {shortDate(entry.date, true)} · {entry.category} · {KIND_LABEL[entry.kind]}
+                  {entry.fund === "emergencia" ? " · Fondo de emergencia" : ""}
+                  {entry.party ? ` · ${entry.party}` : ""}
+                  {entry.kind === "inversion" && entry.profit != null
+                    ? ` · ${entry.profit >= 0 ? "+" : ""}${formatMoney(entry.profit)} (${formatPct(entry.profit / entry.amount, 1, true)})`
+                    : ""}
+                  {entry.status === "pendiente" ? (
+                    <span
+                      className={cn(
+                        "ml-1.5 rounded-md px-1.5 py-0.5 font-medium",
+                        isOverdue(entry, defaultDate) ? "bg-rust-soft text-rust" : "bg-ink-soft text-ink",
+                      )}
+                    >
+                      {isOverdue(entry, defaultDate) ? "Vencido" : "Pendiente"}
+                    </span>
+                  ) : null}
                 </p>
               </div>
               <p
                 className={cn(
                   "text-sm font-medium tabular-nums",
-                  entry.kind === "ingreso" ? "text-pine" : "text-rust",
+                  entry.kind === "ingreso"
+                    ? "text-pine"
+                    : entry.kind === "gasto"
+                      ? "text-rust"
+                      : "text-ink",
                 )}
               >
-                {entry.kind === "ingreso" ? "+" : "−"}
+                {entry.kind === "ingreso" ? "+" : entry.kind === "gasto" ? "−" : ""}
                 {formatMoney(entry.amount)}
               </p>
               <button
@@ -251,17 +411,52 @@ export function LedgerPanel({
               >
                 <Pencil className="size-4" aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (editingId === entry.id) resetForm();
-                  onRemove(entry.id);
-                }}
-                aria-label={`Quitar ${entry.concept}`}
-                className="inline-flex size-11 items-center justify-center rounded-full text-muted transition-colors duration-200 ease-out hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine"
-              >
-                <Trash2 className="size-4" aria-hidden="true" />
-              </button>
+              <AlertDialog.Root>
+                <AlertDialog.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`Quitar ${entry.concept}`}
+                    className="inline-flex size-11 items-center justify-center rounded-full text-muted transition-colors duration-200 ease-out hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine"
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </button>
+                </AlertDialog.Trigger>
+                <AlertDialog.Portal>
+                  <AlertDialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
+                  <AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-surface p-5 text-ink shadow-card focus-visible:outline-none">
+                    <AlertDialog.Title className="text-base font-medium">
+                      ¿Borrar este movimiento?
+                    </AlertDialog.Title>
+                    <AlertDialog.Description className="mt-2 text-sm leading-relaxed text-muted">
+                      Se borrará “{entry.concept}” ({KIND_LABEL[entry.kind].toLowerCase()} de{" "}
+                      {formatMoney(entry.amount)}, {shortDate(entry.date, true)}). Esto no se puede
+                      deshacer.
+                    </AlertDialog.Description>
+                    <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                      <AlertDialog.Cancel asChild>
+                        <button
+                          type="button"
+                          className="min-h-11 rounded-xl bg-ink-soft px-4 text-sm font-medium text-ink transition-colors duration-200 ease-out hover:bg-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine"
+                        >
+                          Cancelar
+                        </button>
+                      </AlertDialog.Cancel>
+                      <AlertDialog.Action asChild>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingId === entry.id) resetForm();
+                            onRemove(entry.id);
+                          }}
+                          className="min-h-11 rounded-xl bg-rust px-4 text-sm font-medium text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine"
+                        >
+                          Borrar
+                        </button>
+                      </AlertDialog.Action>
+                    </div>
+                  </AlertDialog.Content>
+                </AlertDialog.Portal>
+              </AlertDialog.Root>
             </li>
           ))
         )}

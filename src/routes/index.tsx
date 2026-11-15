@@ -3,16 +3,32 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Logo } from "@/components/brand/logo";
 import { BackupFolder } from "@/components/dashboard/backup-folder";
 import { BreakdownTable } from "@/components/dashboard/breakdown-table";
+import { BudgetTable } from "@/components/dashboard/budget-table";
 import { CategoryTable } from "@/components/dashboard/category-table";
 import { CleanMetrics } from "@/components/dashboard/clean-metrics";
+import { FundsPanel } from "@/components/dashboard/funds-panel";
+import { InvestmentPanel } from "@/components/dashboard/investment-panel";
 import { KpiCards } from "@/components/dashboard/kpi-cards";
 import { LedgerKpis } from "@/components/dashboard/ledger-kpis";
 import { LedgerPanel } from "@/components/dashboard/ledger-panel";
+import { PnlTable } from "@/components/dashboard/pnl-table";
+import { ReceivablesPanel } from "@/components/dashboard/receivables-panel";
 import { RestoreBackup } from "@/components/dashboard/restore-backup";
+import { SettingsPanel } from "@/components/dashboard/settings-panel";
 import { ThemeToggle } from "@/components/dashboard/theme-toggle";
 import { TrendCharts } from "@/components/dashboard/trend-charts";
 import { scheduleBackup, type Backup } from "@/lib/backup";
 import {
+  budgetRows,
+  cashBalance,
+  fundSummary,
+  investedUpTo,
+  investmentRows,
+  monthlyPnl,
+  openItems,
+} from "@/lib/finance";
+import {
+  DEFAULT_SPLIT,
   loadLedger,
   loadPrefs,
   MODES,
@@ -20,6 +36,7 @@ import {
   savePrefs,
   type FinanceMode,
   type LedgerEntry,
+  type Settings,
 } from "@/lib/ledger";
 import {
   buildDashboard,
@@ -46,12 +63,75 @@ function Home() {
   const [mode, setMode] = useState<FinanceMode>("negocio");
   const [sampleHidden, setSampleHidden] = useState(false);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [settings, setSettings] = useState<Settings>({
+    split: DEFAULT_SPLIT,
+    taxRate: 0,
+    budgets: {},
+    opening: { personal: 0, negocio: 0 },
+  });
   const [ledgerReady, setLedgerReady] = useState(false);
+  const [restoreTick, setRestoreTick] = useState(0);
   const sample = mode === "negocio" && !sampleHidden;
   const range = useMemo(() => clampRange(from, to), [from, to]);
   const model = useMemo(
     () => buildDashboard(range.from, range.to, entries, { sample }),
     [range.from, range.to, entries, sample],
+  );
+  const day = today();
+  // The Fondo de Inversión links both systems, so each view also reads the other
+  // ledger. Only the active one is edited, so storage holds the other's latest copy.
+  const otherEntries = useMemo(
+    () => (ledgerReady ? loadLedger(mode === "personal" ? "negocio" : "personal") : []),
+    // restoreTick: a restore rewrites both ledgers in storage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, ledgerReady, restoreTick],
+  );
+  const personal = useMemo(
+    () =>
+      mode === "personal"
+        ? {
+            funds: fundSummary(
+              entries,
+              settings.split,
+              range.to,
+              settings.opening.personal,
+              investedUpTo(otherEntries, range.to),
+            ),
+          }
+        : null,
+    [mode, entries, otherEntries, settings.split, settings.opening.personal, range.to],
+  );
+  const business = useMemo(
+    () =>
+      mode === "negocio"
+        ? {
+            pnl: monthlyPnl(entries, range.from, range.to, settings.taxRate),
+            open: openItems(entries, day),
+            cash: cashBalance(entries, settings.opening.negocio, range.to),
+            capital: fundSummary(
+              otherEntries,
+              settings.split,
+              range.to,
+              settings.opening.personal,
+              investedUpTo(entries, range.to),
+            ).inversion,
+            investments: investmentRows(entries, range.to),
+            budgets: budgetRows(entries, settings.budgets, range.to.slice(0, 7)),
+          }
+        : null,
+    [
+      mode,
+      entries,
+      otherEntries,
+      settings.split,
+      settings.opening.personal,
+      settings.taxRate,
+      settings.budgets,
+      settings.opening.negocio,
+      range.from,
+      range.to,
+      day,
+    ],
   );
   const activePreset = matchingPreset(range.from, range.to);
   const adjusted = from !== range.from || to !== range.to;
@@ -66,6 +146,12 @@ function Home() {
     const prefs = loadPrefs();
     setMode(prefs.mode);
     setSampleHidden(prefs.sampleHidden);
+    setSettings({
+      split: prefs.split,
+      taxRate: prefs.taxRate,
+      budgets: prefs.budgets,
+      opening: prefs.opening,
+    });
     setEntries(loadLedger(prefs.mode));
     setLedgerReady(true);
   }, []);
@@ -78,9 +164,9 @@ function Home() {
 
   useEffect(() => {
     if (!ledgerReady) return;
-    savePrefs({ mode, sampleHidden });
+    savePrefs({ mode, sampleHidden, ...settings });
     scheduleBackup();
-  }, [mode, sampleHidden, ledgerReady]);
+  }, [mode, sampleHidden, settings, ledgerReady]);
 
   // Mode and entries change in the same render, so the save effect never
   // writes one system's movements under the other system's key.
@@ -103,7 +189,14 @@ function Home() {
     saveLedger("negocio", backup.ledgers.negocio);
     setMode(backup.prefs.mode);
     setSampleHidden(backup.prefs.sampleHidden);
+    setSettings({
+      split: backup.prefs.split,
+      taxRate: backup.prefs.taxRate,
+      budgets: backup.prefs.budgets,
+      opening: backup.prefs.opening,
+    });
     setEntries(backup.ledgers[backup.prefs.mode]);
+    setRestoreTick((tick) => tick + 1);
   }
 
   function placeEntry(entry: LedgerEntry) {
@@ -254,11 +347,24 @@ function Home() {
           entries={entries}
           from={range.from}
           to={range.to}
-          defaultDate={today()}
+          defaultDate={day}
           onAdd={addEntry}
           onUpdate={updateEntry}
           onRemove={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))}
         />
+        <SettingsPanel mode={mode} settings={settings} onChange={setSettings} />
+        {personal ? (
+          <FundsPanel
+            funds={personal.funds}
+            split={settings.split}
+            to={range.to}
+          />
+        ) : business ? (
+          <>
+            <ReceivablesPanel items={business.open} cash={business.cash} today={day} onUpdate={updateEntry} />
+            <InvestmentPanel capital={business.capital} rows={business.investments} />
+          </>
+        ) : null}
         {sample ? (
           <>
             <KpiCards model={model} />
@@ -278,6 +384,12 @@ function Home() {
             <CategoryTable income={model.incomeCategories} expenses={model.expenseCategories} />
           </>
         )}
+        {business ? (
+          <>
+            <PnlTable pnl={business.pnl} taxRate={settings.taxRate} />
+            <BudgetTable rows={business.budgets} month={range.to.slice(0, 7)} />
+          </>
+        ) : null}
 
         <footer className="mt-2 flex flex-col-reverse gap-5 border-t border-line pt-5 sm:flex-row sm:items-end sm:justify-between">
           <a

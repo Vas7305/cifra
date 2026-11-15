@@ -509,6 +509,8 @@ export function buildDashboard(
   entries: LedgerEntry[] = [],
   { sample = true }: { sample?: boolean } = {},
 ): DashboardModel {
+  // Cash view: investments are not spending and unpaid invoices are not money yet.
+  entries = entries.filter((entry) => entry.kind !== "inversion" && entry.status !== "pendiente");
   const rows = sample ? windowRows(from, to) : [];
   const prevBounds = previousBounds(from, to);
   const prevRows = sample ? windowRows(prevBounds.from, prevBounds.to) : [];
