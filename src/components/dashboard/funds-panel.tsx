@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { FundSummary } from "@/lib/finance";
 import type { Split } from "@/lib/ledger";
-import { formatMoney, shortDate } from "@/lib/revenue-data";
+import { formatMoney, formatPct, shortDate } from "@/lib/revenue-data";
 import { cn } from "@/lib/cn";
 import { Hint } from "./hint";
 
@@ -63,7 +63,18 @@ function FundCard({
   );
 }
 
-export function FundsPanel({ funds, split, to }: { funds: FundSummary; split: Split; to: string }) {
+export function FundsPanel({
+  funds,
+  split,
+  to,
+  investmentProfit,
+}: {
+  funds: FundSummary;
+  split: Split;
+  to: string;
+  /** Return so far of what Negocio invested out of the Fondo de Inversión. */
+  investmentProfit: number;
+}) {
   const { gastos, emergencia, inversion } = funds;
   return (
     <section className="flex flex-col gap-4" aria-label="Fondos">
@@ -84,6 +95,12 @@ export function FundsPanel({ funds, split, to }: { funds: FundSummary; split: Sp
           >
             {formatMoney(funds.balance)}
           </span>
+          {inversion.used > 0 ? (
+            <span className="text-xs">
+              {" "}
+              · ya descuenta {formatMoney(inversion.used)} invertidos en el negocio
+            </span>
+          ) : null}
         </p>
       </div>
       <div className="grid gap-4 md:grid-cols-3">
@@ -108,12 +125,31 @@ export function FundsPanel({ funds, split, to }: { funds: FundSummary; split: Sp
         <FundCard
           title="Fondo de inversión"
           pct={split.inversion}
-          hint="Lo apartado para invertir. Se usa como Capital de inversión en el modo Negocio: cada inversión que registres allí lo reduce."
+          hint="Lo apartado para invertir. Pasa solo al modo Negocio como capital de inversión: cada inversión que registres allí lo reduce, y aquí ves cuánto rinde."
           assigned={inversion.assigned}
           used={inversion.used}
           usedLabel="Invertido en el negocio"
           available={inversion.available}
-        />
+        >
+          {inversion.used > 0 ? (
+            <>
+              <dt className="text-muted">Utilidad en el negocio</dt>
+              <dd
+                className={cn(
+                  "text-right tabular-nums",
+                  investmentProfit < 0
+                    ? "text-rust"
+                    : investmentProfit > 0
+                      ? "text-pine"
+                      : "text-ink",
+                )}
+              >
+                {formatMoney(investmentProfit)} (
+                {formatPct(investmentProfit / inversion.used, 1, true)})
+              </dd>
+            </>
+          ) : null}
+        </FundCard>
       </div>
     </section>
   );

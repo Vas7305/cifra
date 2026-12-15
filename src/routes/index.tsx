@@ -23,7 +23,9 @@ import {
   cashBalance,
   fundSummary,
   investedUpTo,
+  investmentDetails,
   investmentRows,
+  investmentSummary,
   monthlyPnl,
   openItems,
 } from "@/lib/finance";
@@ -86,53 +88,55 @@ function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [mode, ledgerReady, restoreTick],
   );
-  const personal = useMemo(
-    () =>
-      mode === "personal"
-        ? {
-            funds: fundSummary(
-              entries,
-              settings.split,
-              range.to,
-              settings.opening.personal,
-              investedUpTo(otherEntries, range.to),
-            ),
-          }
-        : null,
-    [mode, entries, otherEntries, settings.split, settings.opening.personal, range.to],
-  );
-  const business = useMemo(
-    () =>
-      mode === "negocio"
-        ? {
-            pnl: monthlyPnl(entries, range.from, range.to, settings.taxRate),
-            open: openItems(entries, day),
-            cash: cashBalance(entries, settings.opening.negocio, range.to),
-            capital: fundSummary(
-              otherEntries,
-              settings.split,
-              range.to,
-              settings.opening.personal,
-              investedUpTo(entries, range.to),
-            ).inversion,
-            investments: investmentRows(entries, range.to),
-            budgets: budgetRows(entries, settings.budgets, range.to.slice(0, 7)),
-          }
-        : null,
-    [
-      mode,
-      entries,
+  const personal = useMemo(() => {
+    if (mode !== "personal") return null;
+    const invested = investmentDetails(otherEntries, range.to);
+    return {
+      funds: fundSummary(
+        entries,
+        settings.split,
+        range.to,
+        settings.opening.personal,
+        investedUpTo(otherEntries, range.to),
+      ),
+      investmentProfit: invested.reduce((total, row) => total + row.profit, 0),
+    };
+  }, [mode, entries, otherEntries, settings.split, settings.opening.personal, range.to]);
+  const business = useMemo(() => {
+    if (mode !== "negocio") return null;
+    const capital = fundSummary(
       otherEntries,
       settings.split,
-      settings.opening.personal,
-      settings.taxRate,
-      settings.budgets,
-      settings.opening.negocio,
-      range.from,
       range.to,
-      day,
-    ],
-  );
+      settings.opening.personal,
+      investedUpTo(entries, range.to),
+    ).inversion;
+    const details = investmentDetails(entries, range.to);
+    return {
+      pnl: monthlyPnl(entries, range.from, range.to, settings.taxRate),
+      open: openItems(entries, day),
+      cash: cashBalance(entries, settings.opening.negocio, range.to),
+      capital,
+      investments: {
+        details,
+        byType: investmentRows(entries, range.to),
+        summary: investmentSummary(details, capital),
+      },
+      budgets: budgetRows(entries, settings.budgets, range.to.slice(0, 7)),
+    };
+  }, [
+    mode,
+    entries,
+    otherEntries,
+    settings.split,
+    settings.opening.personal,
+    settings.taxRate,
+    settings.budgets,
+    settings.opening.negocio,
+    range.from,
+    range.to,
+    day,
+  ]);
   const activePreset = matchingPreset(range.from, range.to);
   const adjusted = from !== range.from || to !== range.to;
 
@@ -348,6 +352,8 @@ function Home() {
           from={range.from}
           to={range.to}
           defaultDate={day}
+          split={settings.split}
+          capitalAvailable={business?.capital.available ?? null}
           onAdd={addEntry}
           onUpdate={updateEntry}
           onRemove={(id) => setEntries((current) => current.filter((entry) => entry.id !== id))}
@@ -358,11 +364,16 @@ function Home() {
             funds={personal.funds}
             split={settings.split}
             to={range.to}
+            investmentProfit={personal.investmentProfit}
           />
         ) : business ? (
           <>
             <ReceivablesPanel items={business.open} cash={business.cash} today={day} onUpdate={updateEntry} />
-            <InvestmentPanel capital={business.capital} rows={business.investments} />
+            <InvestmentPanel
+              summary={business.investments.summary}
+              details={business.investments.details}
+              byType={business.investments.byType}
+            />
           </>
         ) : null}
         {sample ? (

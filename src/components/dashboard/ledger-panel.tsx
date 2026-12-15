@@ -2,7 +2,13 @@ import { useRef, useState, type FormEvent } from "react";
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { Pencil, Trash2 } from "lucide-react";
 import { defaultFixed, isOverdue } from "@/lib/finance";
-import { categoriesFor, type FinanceMode, type LedgerEntry, type LedgerKind } from "@/lib/ledger";
+import {
+  categoriesFor,
+  type FinanceMode,
+  type LedgerEntry,
+  type LedgerKind,
+  type Split,
+} from "@/lib/ledger";
 import { DATA_START, formatMoney, formatPct, LEDGER_END, shortDate } from "@/lib/revenue-data";
 import { cn } from "@/lib/cn";
 
@@ -39,6 +45,8 @@ export function LedgerPanel({
   from,
   to,
   defaultDate,
+  split,
+  capitalAvailable,
   onAdd,
   onUpdate,
   onRemove,
@@ -49,6 +57,10 @@ export function LedgerPanel({
   from: string;
   to: string;
   defaultDate: string;
+  /** Current fund split, saved on each new personal income. */
+  split: Split;
+  /** Negocio: Capital de Inversión still available; null in Personal. */
+  capitalAvailable: number | null;
   onAdd: (entry: LedgerEntry) => void;
   onUpdate: (entry: LedgerEntry) => void;
   onRemove: (id: string) => void;
@@ -68,6 +80,13 @@ export function LedgerPanel({
   const [fixed, setFixed] = useState(false);
   const [error, setError] = useState("");
   const negocio = mode === "negocio";
+  // While editing, the entry's own amount is already counted as invested.
+  const editedAmount =
+    editingId && kind === "inversion"
+      ? (entries.find((entry) => entry.id === editingId && entry.kind === "inversion")?.amount ?? 0)
+      : 0;
+  const room = capitalAvailable == null ? null : capitalAvailable + editedAmount;
+  const overCapital = room != null && Number(amount) > room;
 
   const baseCategories = categoriesFor(mode, kind);
   const categories = baseCategories.includes(category) ? baseCategories : [category, ...baseCategories];
@@ -161,6 +180,11 @@ export function LedgerPanel({
     if (isPending && due) next.due = due;
     if (negocio && party.trim()) next.party = party.trim().slice(0, 80);
     if (negocio && kind === "gasto") next.fixed = fixed;
+    // The income goes to the funds with today's split; editing it keeps the original one.
+    if (!negocio && kind === "ingreso") {
+      const original = editingId ? entries.find((entry) => entry.id === editingId) : undefined;
+      next.split = original?.split ?? split;
+    }
     if (editingId) onUpdate(next);
     else onAdd(next);
     resetForm();
@@ -268,7 +292,7 @@ export function LedgerPanel({
         ) : null}
         {kind === "inversion" ? (
           <label className={FIELD}>
-            <span className="text-xs text-muted">Ganancia (opcional)</span>
+            <span className="text-xs text-muted">Utilidad hasta hoy (opcional)</span>
             <input
               value={profit}
               onChange={(event) => setProfit(event.target.value)}
@@ -295,7 +319,9 @@ export function LedgerPanel({
             </label>
             ) : null}
             <label className={FIELD}>
-              <span className="text-xs text-muted">{kind === "ingreso" ? "Cliente" : "Proveedor"}</span>
+              <span className="text-xs text-muted">
+                {kind === "ingreso" ? "Cliente" : kind === "inversion" ? "Con quién" : "Proveedor"}
+              </span>
               <input
                 value={party}
                 onChange={(event) => setParty(event.target.value)}
@@ -350,6 +376,13 @@ export function LedgerPanel({
         </div>
       </form>
       {error ? <p className="mt-2 text-sm text-rust">{error}</p> : null}
+      {kind === "inversion" && capitalAvailable != null && !error ? (
+        <p className={cn("mt-2 text-sm", overCapital ? "text-rust" : "text-muted")} role="status">
+          {overCapital
+            ? `Esta inversión supera en ${formatMoney(Number(amount) - (room ?? 0))} el capital disponible de tu Fondo de inversión.`
+            : `Capital disponible de tu Fondo de inversión: ${formatMoney(room ?? 0)}.`}
+        </p>
+      ) : null}
 
       <ul className="mt-4 divide-y divide-line">
         {visible.length === 0 ? (

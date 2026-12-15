@@ -10,7 +10,7 @@ const sum = (entries: LedgerEntry[]) => entries.reduce((total, entry) => total +
 export type FundSummary = {
   income: number;
   opening: number;
-  /** Opening balance + income − personal spending. */
+  /** Opening balance + income − personal spending − money moved to Negocio as investments. */
   balance: number;
   gastos: { assigned: number; used: number; available: number };
   emergencia: { assigned: number; used: number; available: number };
@@ -18,10 +18,15 @@ export type FundSummary = {
   inversion: { assigned: number; used: number; available: number };
 };
 
+type FundId = keyof Split;
+
 /**
  * Fund balances over all history up to `to`: funds are savings, not a range metric.
- * The opening balance is split like a first income. `invested` is what Negocio
- * already invested out of the Fondo de Inversión (see investedUpTo).
+ * Each income goes to the funds with the split it was recorded with (entry.split), so
+ * changing the percentages only affects new income; older entries without one, and
+ * the opening balance, use the current split. `invested` is what Negocio already
+ * invested out of the Fondo de Inversión (see investedUpTo); it leaves the personal
+ * balance because that money now works in the business.
  */
 export function fundSummary(
   entries: LedgerEntry[],
@@ -31,19 +36,25 @@ export function fundSummary(
   invested = 0,
 ): FundSummary {
   const upTo = entries.filter((entry) => entry.date <= to && paid(entry));
-  const income = sum(upTo.filter((entry) => entry.kind === "ingreso"));
+  const incomes = upTo.filter((entry) => entry.kind === "ingreso");
+  const income = sum(incomes);
   const spent = upTo.filter((entry) => entry.kind === "gasto");
-  const fund = (pct: number, used: number) => {
-    const assigned = ((income + opening) * pct) / 100;
+  const assignedTo = (id: FundId) =>
+    incomes.reduce(
+      (total, entry) => total + (entry.amount * (entry.split ?? split)[id]) / 100,
+      (opening * split[id]) / 100,
+    );
+  const fund = (id: FundId, used: number) => {
+    const assigned = assignedTo(id);
     return { assigned, used, available: assigned - used };
   };
   return {
     income,
     opening,
-    balance: opening + income - sum(spent),
-    gastos: fund(split.gastos, sum(spent.filter((entry) => entry.fund !== "emergencia"))),
-    emergencia: fund(split.emergencia, sum(spent.filter((entry) => entry.fund === "emergencia"))),
-    inversion: fund(split.inversion, invested),
+    balance: opening + income - sum(spent) - invested,
+    gastos: fund("gastos", sum(spent.filter((entry) => entry.fund !== "emergencia"))),
+    emergencia: fund("emergencia", sum(spent.filter((entry) => entry.fund === "emergencia"))),
+    inversion: fund("inversion", invested),
   };
 }
 
@@ -82,6 +93,104 @@ export function investmentRows(entries: LedgerEntry[], to: string): InvestmentRo
       roi: row.invested > 0 ? row.profit / row.invested : null,
     }))
     .sort((a, b) => b.invested - a.invested);
+}
+
+const DAY_MS = 86_400_000;
+
+function daysBetween(from: string, to: string) {
+  return Math.max(
+    0,
+    Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS),
+  );
+}
+
+/**
+ * Yearly rate equivalent to `roi` earned over `days`. Null under a month: annualizing
+ * a few days of gains gives misleading numbers.
+ */
+export function annualize(roi: number | null, days: number) {
+  if (roi == null || days < 30 || roi <= -1) return null;
+  return (1 + roi) ** (365 / days) - 1;
+}
+
+export type InvestmentDetail = {
+  id: string;
+  concept: string;
+  category: string;
+  date: string;
+  invested: number;
+  profit: number;
+  value: number;
+  roi: number;
+  days: number;
+  annualRoi: number | null;
+};
+
+/** Each investment made up to `to`, newest (then largest) first, with its return and time held. */
+export function investmentDetails(entries: LedgerEntry[], to: string): InvestmentDetail[] {
+  return entries
+    .filter((entry) => entry.kind === "inversion" && entry.date <= to)
+    .map((entry) => {
+      const profit = entry.profit ?? 0;
+      const roi = profit / entry.amount;
+      const days = daysBetween(entry.date, to);
+      return {
+        id: entry.id,
+        concept: entry.concept,
+        category: entry.category,
+        date: entry.date,
+        invested: entry.amount,
+        profit,
+        value: entry.amount + profit,
+        roi,
+        days,
+        annualRoi: annualize(roi, days),
+      };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date) || b.invested - a.invested);
+}
+
+export type InvestmentSummary = {
+  /** Fondo de Inversión received from Personal (assigned up to `to`). */
+  capital: number;
+  invested: number;
+  available: number;
+  /** Invested + profit: what the investments are worth now. */
+  value: number;
+  /** Return so far (utilidad); negative is a loss. */
+  profit: number;
+  roi: number | null;
+  /** Money-weighted average time held, in days. */
+  avgDays: number;
+  annualRoi: number | null;
+  winners: number;
+  losers: number;
+  /** Profit over the capital received, invested or not. */
+  capitalReturn: number | null;
+};
+
+export function investmentSummary(
+  details: InvestmentDetail[],
+  capital: FundSummary["inversion"],
+): InvestmentSummary {
+  const invested = details.reduce((total, row) => total + row.invested, 0);
+  const profit = details.reduce((total, row) => total + row.profit, 0);
+  const weighted = details.reduce((total, row) => total + row.invested * row.days, 0);
+  const avgDays = invested > 0 ? weighted / invested : 0;
+  const roi = invested > 0 ? profit / invested : null;
+  return {
+    capital: capital.assigned,
+    invested,
+    available: capital.available,
+    value: invested + profit,
+    profit,
+    roi,
+    avgDays,
+    annualRoi: annualize(roi, avgDays),
+    winners: details.filter((row) => row.profit > 0).length,
+    losers: details.filter((row) => row.profit < 0).length,
+    capitalReturn: capital.assigned > 0 ? profit / capital.assigned : null,
+  };
 }
 
 // --- Negocio: P&L, break-even, open items, budgets ---
