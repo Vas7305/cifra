@@ -5,8 +5,11 @@ import {
   breakEven,
   cashBalance,
   fundSummary,
+  annualize,
   investedUpTo,
+  investmentDetails,
   investmentRows,
+  investmentSummary,
   monthlyPnl,
   openItems,
 } from "../src/lib/finance.ts";
@@ -59,6 +62,47 @@ assert.deepEqual(
     ["Tecnología", 80, -0.2],
   ],
 );
+
+// Money moved to Negocio as investments leaves the personal balance.
+assert.equal(funds.balance, 1000 - 150 - 400);
+
+// Each income keeps the split it was recorded with; changing the % only affects new income.
+const snapshot = [
+  e({ kind: "ingreso", amount: 1000, split: { gastos: 50, emergencia: 0, inversion: 50 } }),
+  e({ kind: "ingreso", amount: 1000 }), // no snapshot: current split
+];
+const later = fundSummary(snapshot, { gastos: 80, emergencia: 10, inversion: 10 }, "2026-10-31");
+assert.equal(later.inversion.assigned, 500 + 100);
+assert.equal(later.gastos.assigned, 500 + 800);
+assert.equal(later.emergencia.assigned, 0 + 100);
+assert.equal(
+  parseEntries([{ ...snapshot[0], split: { gastos: 90, emergencia: 0, inversion: 50 } }]).length,
+  0,
+);
+
+// Investment return: per investment and in total, with yearly rate after a month.
+const details = investmentDetails(negocioInvestments, "2026-10-31");
+assert.deepEqual(
+  details.map((row) => [row.invested, row.profit, row.value, row.roi, row.days]),
+  [
+    [300, 30, 330, 0.1, 26],
+    [100, -20, 80, -0.2, 26],
+  ],
+);
+assert.equal(details[0]!.annualRoi, null); // under a month
+assert.ok(Math.abs(annualize(0.1, 365)! - 0.1) < 1e-9);
+assert.ok(Math.abs(annualize(0.21, 730)! - 0.1) < 1e-9);
+assert.equal(annualize(-1, 400), null);
+const summary = investmentSummary(details, funds.inversion);
+assert.equal(summary.invested, 400);
+assert.equal(summary.profit, 10);
+assert.equal(summary.value, 410);
+assert.equal(summary.roi, 10 / 400);
+assert.equal(summary.available, 0);
+assert.equal(summary.capitalReturn, 10 / 400);
+assert.equal(summary.winners, 1);
+assert.equal(summary.losers, 1);
+assert.equal(investmentSummary([], funds.inversion).roi, null);
 
 // Opening balance is split like a first income and counted in the balance.
 const withOpening = fundSummary(personal, DEFAULT_SPLIT, "2026-10-31", 500);

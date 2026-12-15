@@ -20,6 +20,11 @@ export type LedgerEntry = {
   due?: string;
   /** Negocio gasto: fixed cost. Absent = category default (see isFixed in finance.ts). */
   fixed?: boolean;
+  /**
+   * Personal ingreso: the fund split in effect when it was recorded, so changing the
+   * percentages later doesn't rewrite past transfers. Absent = current split.
+   */
+  split?: Split;
 };
 
 export const MODES: { id: FinanceMode; label: string }[] = [
@@ -96,7 +101,8 @@ function isEntry(value: unknown): value is LedgerEntry {
     (entry.status === undefined || entry.status === "pendiente") &&
     (entry.party === undefined || (typeof entry.party === "string" && entry.party.length <= 80)) &&
     (entry.due === undefined || (typeof entry.due === "string" && DATE.test(entry.due))) &&
-    (entry.fixed === undefined || typeof entry.fixed === "boolean")
+    (entry.fixed === undefined || typeof entry.fixed === "boolean") &&
+    (entry.split === undefined || isValidSplit(entry.split))
   );
 }
 
